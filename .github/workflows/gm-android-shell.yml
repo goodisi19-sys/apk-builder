@@ -1,0 +1,52 @@
+name: Golden Move private shell (no ROM)
+on:
+  push:
+    branches: ['golden-move/android-build-r1']
+permissions:
+  contents: read
+jobs:
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Unpack build-only sources
+        run: |
+          mkdir gm-android
+          cat gm-build-parts/part-* | base64 -d | tar -xz -C gm-android
+      - name: Install Android tools
+        run: yes | sdkmanager --licenses >/dev/null || true; sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+      - name: Build exact ARM64 core
+        run: cd gm-android && ./build-android-core.sh
+      - name: Ensure no private game payload
+        run: |
+          if find gm-android -type f \( -name '*.nes' -o -name '*.bps' -o -name 'content.zip' \) | grep -q .; then exit 1; fi
+      - name: Build wrapper APK without game content
+        run: cd gm-android && gradle :app:assembleRelease --no-daemon --stacktrace
+      - name: Collect non-game tooling and shell
+        run: |
+          mkdir result
+          cp gm-android/app/build/outputs/apk/release/app-release-unsigned.apk result/
+          cp gm-android/core-pin.json result/
+          cp "$ANDROID_HOME/build-tools/35.0.0/zipalign" result/
+          cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" result/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gm-android-shell-no-rom
+          path: result/app-release-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gm-local-finalize-tools
+          path: |
+            result/core-pin.json
+            result/zipalign
+            result/apksigner.jar
